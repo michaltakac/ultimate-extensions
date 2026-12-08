@@ -1,12 +1,12 @@
 /**
  * Runpod pods for the whole machine: a status-line chip with Stop and Terminate, and a phone push (through the `push`
  * extension) when a pod has run for an hour with no input to any Ultimate. Uses Runpod's REST API with the
- * `RUNPOD_API_KEY` secret. Every project's process runs this; only lora-pilot's instance (`ALERT_PROJECT`) sends the push, since that is where
- * the user subscribed.
+ * `RUNPOD_API_KEY` secret. Every project's process runs this; the instances of `ALERT_PROJECTS` send the push, each to the
+ * browsers subscribed in it.
  */
 import { constants } from 'node:fs'
 import { open, readFile, rename, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { defineExtension } from '@earendil-works/pi-durable'
 
 const KEY = 'RUNPOD_API_KEY'
@@ -16,12 +16,12 @@ const HOUR = 60 * MINUTE
 /** Running this long after the last input, an alert goes out; then again every hour. */
 const IDLE = HOUR
 /**
- * Only this project's instance sends the alert: the user subscribes to push in its app, and Push cannot say which
- * instance has a subscription. Other projects still record their input and show the chip.
+ * The projects (checkout folder names) whose instances send the alert, one machine's each: lora-pilot on Maros's,
+ * supersolve and superengineer on Michal's dev server. A push reaches only the browsers subscribed in the instance that
+ * sends it, and Push cannot say which instance has a subscription, so each of these sends to its own and keeps its own
+ * record of what it alerted. Other projects still record their input and show the chip.
  */
-const ALERT_PROJECT = '/home/kiddo/Projects/lora-pilot'
-/** A lock holder that has not renewed for this long is gone. */
-const STALE = 3 * MINUTE
+const ALERT_PROJECTS = ['lora-pilot', 'supersolve', 'superengineer']
 
 export const secrets = [
   {
@@ -43,11 +43,10 @@ type Host = {
   onClose(run: () => Promise<void>): void
 }
 type Watch = {
-  holder?: { id: string; at: number }
   /** Newest input to any conversation, per Ultimate process (by its home). */
   inputs?: Record<string, number>
-  /** When each pod was last alerted. */
-  alerted?: Record<string, number>
+  /** When each pod was last alerted, per sending Ultimate process (by its home). */
+  alertedBy?: Record<string, Record<string, number>>
 }
 
 /** Reads the key like the Secrets panel's store does: no symlink, nothing readable by others. */
@@ -144,22 +143,19 @@ async function writeWatch(userHome: string, watch: Watch) {
   await rename(temporary, watchPath(userHome))
 }
 
-/** One check: record this process's newest input, and if it holds the lock, push for each pod idle for an hour. */
+/** One check: record this process's newest input, and in an alert project push for each pod idle for an hour. */
 export async function check(host: Host, now = Date.now()) {
   const watch = await readWatch(host.userHome)
   const input = Math.max(0, ...host.conversations().map((each) => each.inputAt ?? 0))
   watch.inputs = { ...watch.inputs, [host.home]: input }
-  const free = host.projectRoot === ALERT_PROJECT && (!watch.holder || watch.holder.id === host.home || now - watch.holder.at > STALE)
-  if (free) watch.holder = { id: host.home, at: now }
-  const mine = free
-  if (mine) {
+  if (ALERT_PROJECTS.includes(basename(host.projectRoot))) {
     const running = (await pods(host.userHome)).pods.filter((each) => each.status === 'RUNNING')
     const last = Math.max(...Object.values(watch.inputs))
     const push = host.want({ name: 'push' })
-    watch.alerted ??= {}
+    const alerted = (watch.alertedBy = { ...watch.alertedBy, [host.home]: { ...watch.alertedBy?.[host.home] } })[host.home]!
     for (const each of running) {
-      if (now - last < IDLE || now - (watch.alerted[each.id] ?? 0) < HOUR) continue
-      watch.alerted[each.id] = now
+      if (now - last < IDLE || now - (alerted[each.id] ?? 0) < HOUR) continue
+      alerted[each.id] = now
       const hours = ((now - (each.startedAt ?? now)) / HOUR).toFixed(1)
       await push?.notify({
         title: `Runpod pod running, no input for ${Math.floor((now - last) / HOUR)}h`,
@@ -169,7 +165,7 @@ export async function check(host: Host, now = Date.now()) {
         urgency: 'high',
       })
     }
-    for (const id of Object.keys(watch.alerted)) if (!running.some((each) => each.id === id)) delete watch.alerted[id]
+    for (const id of Object.keys(alerted)) if (!running.some((each) => each.id === id)) delete alerted[id]
   }
   await writeWatch(host.userHome, watch)
 }

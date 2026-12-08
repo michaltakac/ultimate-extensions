@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context'
 import { defineExtension } from '@earendil-works/pi-durable'
 import type { CommitPublication, Harness } from '@earendil-works/pi-durable'
-import { credentialsPath, fetchClaude, notes, report, windows } from './anthropic.ts'
+import { claudePlan, credentialsPath, fetchClaude, notes, report, windows } from './anthropic.ts'
 import { fetchCodex } from './codex.ts'
 import { fetchOllama } from './ollama.ts'
 import { peak } from './peak.ts'
@@ -82,9 +82,10 @@ async function chosen(host: Host): Promise<PlanId[] | undefined> {
   return plans
 }
 
-/** Which credentials this machine has: Ollama's key and Pi's ChatGPT login. */
+/** Which credentials this machine has: Ollama's key and Pi's ChatGPT login, and the Claude login's plan name. */
 async function credentials(host: Host) {
   return {
+    claudePlan: await claudePlan(host.userHome),
     keyed: (await secret(host.userHome, KEY)) !== undefined,
     login: host.modelRuntime.getProviderAuthStatus(LOGIN).configured,
   }
@@ -284,12 +285,12 @@ const said = (problem: { problem: string; wait?: number }) =>
 export function assemble(
   state: Stored,
   shown: PlanId[],
-  { keyed, login }: { keyed: boolean; login: boolean },
+  { keyed, login, claudePlan = 'Claude' }: { keyed: boolean; login: boolean; claudePlan?: string },
   now = Date.now(),
 ): Usage {
   const claude: Plan = {
     id: 'claude',
-    name: 'Claude Pro',
+    name: claudePlan,
     detail: 'subscription',
     windows: state.claude ? settle(windows(state.claude.info), now) : [],
     notes: state.claude ? notes(state.claude.info) : [],

@@ -1,5 +1,5 @@
 /**
- * Claude Pro's numbers, as Anthropic reports them, from two sources. Every Claude Code turn ends with a
+ * The Claude plan's numbers, as Anthropic reports them, from two sources. Every Claude Code turn ends with a
  * `rate_limit_event`, and pi-claude-code attaches its `rate_limit_info` to the response as a `claude-code.rate-limit`
  * diagnostic (`@earendil-works/pi-claude-code/ARCHITECTURE.md`, "Usage-credit guard"): free, but only as new as the
  * last turn here. Between turns, and for usage from the user's other Claude clients, the extension asks the endpoint
@@ -91,6 +91,30 @@ const USAGE = 'https://api.anthropic.com/api/oauth/usage'
 /** The CLI keeps its login here on Linux; CLAUDE_CONFIG_DIR moves it, as it moves the CLI's. */
 export const credentialsPath = (userHome: string) =>
   join(process.env.CLAUDE_CONFIG_DIR ?? join(userHome, '.claude'), '.credentials.json')
+/**
+ * The plan's name from the CLI login's two non-secret fields, `subscriptionType` (`pro`, `max`, `team`, `enterprise`)
+ * and `rateLimitTier` (`default_claude_max_20x`…). Only those are read; the token is not touched. Plain "Claude" when
+ * the login is missing or names a plan this does not know.
+ */
+export async function claudePlan(userHome: string): Promise<string> {
+  let login: { subscriptionType?: unknown; rateLimitTier?: unknown } | undefined
+  try {
+    login = (JSON.parse(await readFile(credentialsPath(userHome), 'utf8')) as { claudeAiOauth?: typeof login })
+      .claudeAiOauth
+  } catch {
+    return 'Claude'
+  }
+  return planName(login?.subscriptionType, login?.rateLimitTier)
+}
+
+/** `max` + `default_claude_max_20x` → "Claude Max 20x"; `pro` → "Claude Pro"; unknown → "Claude". */
+export function planName(type: unknown, tier: unknown): string {
+  const kind = typeof type === 'string' ? type.toLowerCase() : ''
+  const known: Record<string, string> = { pro: 'Pro', max: 'Max', team: 'Team', enterprise: 'Enterprise' }
+  if (!known[kind]) return 'Claude'
+  const multiple = kind === 'max' && typeof tier === 'string' ? /_(\d+x)$/.exec(tier)?.[1] : undefined
+  return `Claude ${known[kind]}${multiple ? ` ${multiple}` : ''}`
+}
 const EXPIRED = 'login expired — open Claude Code once to refresh its login'
 
 /** `Retry-After` in ms, from seconds or an HTTP date. */

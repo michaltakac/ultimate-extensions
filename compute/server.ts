@@ -12,7 +12,8 @@ import { mkdir, readdir, readFile, rename, stat, utimes, writeFile } from 'node:
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { defineExtension } from '@earendil-works/pi-durable'
-import { parseJobs, parseSample, point, Ring } from './parse.ts'
+import { ledgerSpend, parseJobs, parseSample, point, Ring } from './parse.ts'
+import type { LedgerRecord } from './parse.ts'
 import type { Sample } from './parse.ts'
 import type { Job, Machine, Point, Snapshot, Spend, Window } from './refs.ts'
 import { secret } from './secret.ts'
@@ -80,7 +81,7 @@ const DEFAULT: Config = {
   sandboxes: [],
 }
 
-const SAFE = /^[\w./~*+:@-]+$/
+const SAFE = /^[\w./~*+:@][\w./~*+:@-]*$/
 
 /** An expected, harmless failure (a file not there yet, one caught mid-write); anything else reaches the log once. */
 const seen = new Set<string>()
@@ -129,7 +130,12 @@ export function config(userHome: string): Config {
   }
 }
 
-const runtimeDir = () => process.env.XDG_RUNTIME_DIR || '/tmp'
+function runtimeDir() {
+  const dir = process.env.XDG_RUNTIME_DIR
+  // /tmp would be a shared, predictable path for a file other users could plant: no collector without a private dir.
+  if (!dir) throw new Error('XDG_RUNTIME_DIR is not set: compute keeps its state there')
+  return dir
+}
 /** Rewritten every 5 s while watched: on tmpfs, not the disk. */
 const statePath = () => join(runtimeDir(), 'ultimate-compute.json')
 /** Touched by every page that watches; its time is all it says. */
@@ -205,28 +211,34 @@ class Sampler {
   private retryAt = 0
   private wait = 30 * SECOND
   private running = false
+  /** Set once its collector closes (a reload or unload): it never spawns again. */
+  private closed = false
 
   readonly host: HostConfig
 
   constructor(host: HostConfig, minutes: Point[], fine: Point[]) {
     this.host = host
-    this.ring = new Ring(minutes)
-    for (const each of fine) this.ring.push(each)
+    // The saved hour is already in the saved minutes: restore it as is, never push it through again.
+    this.ring = Ring.restore(minutes, fine)
   }
 
   live(on: boolean) {
     if (!on) return this.stop()
-    if (this.child || Date.now() < this.retryAt) return
+    if (this.closed || this.child || Date.now() < this.retryAt) return
     this.child = this.start(false)
   }
 
   async once() {
-    if (this.child || this.running || Date.now() < this.retryAt) return
+    if (this.closed || this.child || this.running || Date.now() < this.retryAt) return
     this.running = true
     try {
       await new Promise<void>((done) => {
         const child = this.start(true)
-        child.once('close', () => done())
+        this.short = child
+        child.once('close', () => {
+          if (this.short === child) this.short = undefined
+          done()
+        })
         setTimeout(() => child.kill(), 30 * SECOND).unref()
       })
     } finally {
@@ -234,9 +246,18 @@ class Sampler {
     }
   }
 
+  private short?: ChildProcess
+
   stop() {
-    this.child?.kill()
+    const child = this.child
     this.child = undefined
+    child?.kill()
+  }
+
+  close() {
+    this.closed = true
+    this.stop()
+    this.short?.kill()
   }
 
   private start(once: boolean): ChildProcess {
@@ -283,6 +304,8 @@ class Sampler {
       } else if (line === 'JB') block = []
     })
     child.once('close', (code) => {
+      // Ended by stop() or close(): nobody watches any more, which is no failure.
+      if (!once && this.child !== child) return
       if (this.child === child) this.child = undefined
       if (!got || (!once && code !== null)) {
         this.retryAt = Date.now() + this.wait
@@ -353,18 +376,6 @@ async function runpod(
   }
 }
 
-type LedgerRecord = {
-  pod: string
-  job?: string
-  recipe?: string
-  state: string
-  estimated_usd?: number | null
-  worst_case_usd?: number
-  usd_per_hour?: number
-  created_epoch?: number
-  closed_utc?: string
-}
-
 async function ledger(dirs: string[]): Promise<Map<string, LedgerRecord>> {
   const records = new Map<string, LedgerRecord>()
   for (const dir of dirs) {
@@ -389,30 +400,6 @@ async function ledger(dirs: string[]): Promise<Map<string, LedgerRecord>> {
     }
   }
   return records
-}
-
-const startOfDay = (now: number) => new Date(new Date(now).setHours(0, 0, 0, 0)).getTime()
-
-/** Spend from the ledger: booked over its life, and today, with open pods accruing at their rate. */
-export function ledgerSpend(records: Iterable<LedgerRecord>, now: number) {
-  const today = startOfDay(now)
-  let booked = 0
-  let day = 0
-  for (const record of records) {
-    if (record.state === 'closed') {
-      booked += record.estimated_usd ?? 0
-      if (record.closed_utc && Date.parse(record.closed_utc) >= today)
-        day += record.estimated_usd ?? 0
-    } else if (record.created_epoch && record.usd_per_hour) {
-      const accrued = (record.usd_per_hour * (now / SECOND - record.created_epoch)) / 3600
-      booked += accrued
-      day +=
-        (record.usd_per_hour * (now - Math.max(today, record.created_epoch * SECOND))) /
-        3600 /
-        SECOND
-    }
-  }
-  return { booked, today: day }
 }
 
 type SandboxRecord = {
@@ -509,6 +496,7 @@ class Collector {
       if (this.mine) this.release()
       return
     }
+    if (this.closed) return
     if (!this.mine) await this.adopt(state)
     this.mine = true
     const settings = config(this.host.userHome)
@@ -519,16 +507,18 @@ class Collector {
       // No page has asked since boot (the file is on tmpfs).
       skipped(error)
     }
+    // A reload or unload closed this collector while it awaited: it must not spawn a sampler nobody would end.
+    if (this.closed) return
     for (const id of this.samplers.keys()) {
       if (!settings.hosts.some((each) => each.id === id)) {
-        this.samplers.get(id)!.stop()
+        this.samplers.get(id)!.close()
         this.samplers.delete(id)
       }
     }
     for (const each of settings.hosts) {
       let sampler = this.samplers.get(each.id)
       if (!sampler || JSON.stringify(sampler.host) !== JSON.stringify(each)) {
-        sampler?.stop()
+        sampler?.close()
         const saved = state?.machines.find((machine) => machine.id === each.id)
         sampler = new Sampler(
           each,
@@ -552,6 +542,7 @@ class Collector {
       this.sandboxesAt = now
       this.sandboxJobs = await sandboxes(settings.sandboxes, now)
     }
+    if (this.closed) return
     await this.write(settings, watched, now)
   }
 
@@ -577,10 +568,19 @@ class Collector {
 
   private history: Record<string, Point[]> = {}
 
+  /** Another instance holds the lease: end the samplers; this one may collect again later. */
   release() {
     this.mine = false
-    for (const sampler of this.samplers.values()) sampler.stop()
+    for (const sampler of this.samplers.values()) sampler.close()
     this.samplers.clear()
+  }
+
+  private closed = false
+
+  /** The facet is reloading or unloading: end everything, and never start again (a tick may still be awaiting). */
+  close() {
+    this.closed = true
+    this.release()
   }
 
   private async runpod(settings: Config, now: number) {
@@ -784,7 +784,7 @@ export default function compute(host: Host) {
     const timer = setInterval(tick, LIVE)
     opened.defer(() => {
       clearInterval(timer)
-      collector.release()
+      collector.close()
     })
   })
   return defineExtension({ name: 'compute' })

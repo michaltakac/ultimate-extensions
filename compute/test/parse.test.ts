@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { parseJobs, parseSample, point, Ring, scrub } from '../parse.ts'
+import { ledgerSpend, parseJobs, parseSample, point, Ring, scrub } from '../parse.ts'
 
 /** Captured from mike-pc's sampler (WSL, RTX 3090) on 2026-12-08. */
 const MIKE_PC =
@@ -134,4 +134,56 @@ test('a window is at most 180 points across its span, from the minutes for a day
   const day = ring.window('24h', now)
   assert.ok(day.length <= 180 && day.length > 0)
   assert.ok(day[0][0] >= start - 60, 'nothing before the first sample')
+})
+
+/** Review 2026-12-09: Bearer tokens and URL passwords reached job details; unit command lines go to the browser. */
+test('scrub hides a token after Bearer and a password in a URL', () => {
+  assert.equal(
+    scrub('curl -H "Authorization: Bearer abc.def" x'),
+    'curl -H "Authorization: Bearer … x',
+  )
+  assert.equal(
+    scrub('git clone https://user:hunter2@host/repo'),
+    'git clone https://user:…@host/repo',
+  )
+})
+
+/**
+ * Review 2026-12-09: a sampler rebuilt from saved state (every reload, handover, settings edit) pushed the saved hour
+ * through again, adding ~60 duplicate, out-of-order minutes each time.
+ */
+test('a ring restored from saved state keeps its minutes as they were', () => {
+  const ring = new Ring()
+  const start = 1_800_000_000 - (1_800_000_000 % 60)
+  for (let s = 0; s < 2 * 3600; s += 5) ring.push([start + s, 10, 50, null, null])
+  let saved = { minutes: ring.minutes, fine: ring.fine }
+  for (let i = 0; i < 24; i++) {
+    const restored = Ring.restore(saved.minutes, saved.fine)
+    saved = { minutes: restored.minutes, fine: restored.fine }
+  }
+  assert.deepEqual(saved.minutes, ring.minutes)
+  const times = saved.minutes.map((each) => each[0])
+  assert.deepEqual(
+    times,
+    [...new Set(times)].toSorted((a, b) => a - b),
+    'distinct and in order',
+  )
+})
+
+test('ledger spend: closed pods booked, today counts those closed today, an open pod accrues at its rate', () => {
+  const now = new Date(2026, 11, 9, 12, 0, 0).getTime()
+  const today = new Date(2026, 11, 9, 1, 0, 0).toISOString()
+  const yesterday = new Date(2026, 11, 8, 12, 0, 0).toISOString()
+  const { booked, today: day } = ledgerSpend(
+    [
+      { pod: 'a', state: 'closed', estimated_usd: 1.5, closed_utc: yesterday },
+      { pod: 'b', state: 'closed', estimated_usd: 0.25, closed_utc: today },
+      { pod: 'c', state: 'closed', estimated_usd: null, closed_utc: today },
+      // Open for two hours at $0.50/h, created two hours ago.
+      { pod: 'd', state: 'open', usd_per_hour: 0.5, created_epoch: now / 1000 - 7200 },
+    ],
+    now,
+  )
+  assert.equal(booked.toFixed(4), (1.5 + 0.25 + 1).toFixed(4))
+  assert.equal(day.toFixed(4), (0.25 + 1).toFixed(4))
 })

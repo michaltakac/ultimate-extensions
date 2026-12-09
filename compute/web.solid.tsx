@@ -15,6 +15,7 @@ import {
   useNow,
   usePageVisible,
 } from '@/sdk/solid'
+import { SPAN } from './parse.ts'
 import { SnapshotAction } from './refs.ts'
 import type { Disk, Job, Machine, Point, Snapshot, Window } from './refs.ts'
 
@@ -76,8 +77,6 @@ function Sparkline(props: {
     </svg>
   )
 }
-
-const SPAN: Record<Window, number> = { '15m': 900, '1h': 3600, '24h': 86_400 }
 
 function Metric(props: {
   label: string

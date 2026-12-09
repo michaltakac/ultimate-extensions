@@ -68,9 +68,13 @@ export function parseSample(line: string): Sample | undefined {
 }
 
 /** Words that may carry a credential in a unit's command line; their value never leaves the server. */
-const SECRETISH = /((?:key|token|secret|password|passwd|auth)[\w-]*[=: ]+)("[^"]*"|'[^']*'|\S+)/gi
+const SECRETISH =
+  /((?:key|token|secret|password|passwd|auth\w*|bearer|basic)[\w-]*[=: ]+(?:(?:bearer|basic|token)\s+)?)("[^"]*"|'[^']*'|\S+)/gi
+/** `scheme://user:password@host`: the password goes. */
+const URL_CREDENTIAL = /(:\/\/[^/\s:@]+:)[^@\s]+@/g
 
-export const scrub = (text: string) => text.replace(SECRETISH, '$1…')
+export const scrub = (text: string) =>
+  text.replace(SECRETISH, '$1…').replace(URL_CREDENTIAL, '$1…@')
 
 const DAY = 86_400_000
 
@@ -153,6 +157,13 @@ export class Ring {
     this.minutes = minutes.slice(-MINUTES)
   }
 
+  /** A ring as it was saved: its minutes and its hour, neither averaged again. */
+  static restore(minutes: Point[], fine: Point[]) {
+    const ring = new Ring(minutes)
+    ring.fine = fine.slice()
+    return ring
+  }
+
   push(next: Point) {
     const last = this.fine.at(-1)
     if (last && next[0] <= last[0]) return
@@ -197,6 +208,7 @@ export class Ring {
 
 const MINUTES = 24 * 60
 export const POINTS = 180
+/** Each window's span in seconds; the panel draws with the same. */
 export const SPAN: Record<Window, number> = { '15m': 900, '1h': 3600, '24h': 86_400 }
 
 /** The mean of each field, at the mean time (or `at`, a minute's start). */
@@ -213,4 +225,42 @@ function average(
       : null
   }
   return [at, field(1) ?? 0, field(2) ?? 0, field(3), field(4)]
+}
+
+/** One `ss.runpod-ledger/1` record (`scripts/runpod.py`), the fields read here. */
+export type LedgerRecord = {
+  pod: string
+  job?: string
+  recipe?: string
+  state: string
+  estimated_usd?: number | null
+  worst_case_usd?: number
+  usd_per_hour?: number
+  created_epoch?: number
+  closed_utc?: string
+}
+
+const SECOND = 1000
+const startOfDay = (now: number) => new Date(new Date(now).setHours(0, 0, 0, 0)).getTime()
+
+/** Spend from the ledger: booked over its life, and today, with open pods accruing at their rate. */
+export function ledgerSpend(records: Iterable<LedgerRecord>, now: number) {
+  const today = startOfDay(now)
+  let booked = 0
+  let day = 0
+  for (const record of records) {
+    if (record.state === 'closed') {
+      booked += record.estimated_usd ?? 0
+      if (record.closed_utc && Date.parse(record.closed_utc) >= today)
+        day += record.estimated_usd ?? 0
+    } else if (record.created_epoch && record.usd_per_hour) {
+      const accrued = (record.usd_per_hour * (now / SECOND - record.created_epoch)) / 3600
+      booked += accrued
+      day +=
+        (record.usd_per_hour * (now - Math.max(today, record.created_epoch * SECOND))) /
+        3600 /
+        SECOND
+    }
+  }
+  return { booked, today: day }
 }

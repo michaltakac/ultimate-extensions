@@ -71,7 +71,7 @@ export function parseSample(line: string): Sample | undefined {
 const SECRETISH =
   /((?:key|token|secret|password|passwd|auth\w*|bearer|basic)[\w-]*[=: ]+(?:(?:bearer|basic|token)\s+)?)("[^"]*"|'[^']*'|\S+)/gi
 /** `scheme://user:password@host`: the password goes. */
-const URL_CREDENTIAL = /(:\/\/[^/\s:@]+:)[^@\s]+@/g
+const URL_CREDENTIAL = /(:\/\/[^/\s:@]+:)[^/\s]*@/g
 
 export const scrub = (text: string) =>
   text.replace(SECRETISH, '$1…').replace(URL_CREDENTIAL, '$1…@')

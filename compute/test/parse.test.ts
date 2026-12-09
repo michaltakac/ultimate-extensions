@@ -146,6 +146,11 @@ test('scrub hides a token after Bearer and a password in a URL', () => {
     scrub('git clone https://user:hunter2@host/repo'),
     'git clone https://user:…@host/repo',
   )
+  assert.equal(
+    scrub('postgres://me:s3cr@t@db/x'),
+    'postgres://me:…@db/x',
+    'a password with @ in it',
+  )
 })
 
 /**

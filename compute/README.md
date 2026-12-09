@@ -8,6 +8,8 @@ A **Compute** panel (open it from the status-line chip, `2 jobs · $0.34/h`, or 
 
 **Read-only.** Nothing here starts, stops or deletes anything; stopping a pod stays in the `runpod` chip, which asks first.
 
+**Beside `runpod`.** Both extensions declare `RUNPOD_API_KEY` (one secret, one value) and both ask RunPod: `runpod` its REST pod list every minute for the chip and idle alert, `compute` its GraphQL `myself` once a minute while watched (5 min otherwise), which alone carries the balance, the account's spend per hour and each pod's CPU/GPU load. Two cheap reads a minute are far from any limit; merging them would make one extension depend on the other's state.
+
 ## How it samples
 
 Every project's process runs the server facet, but only one collects: the one holding the lease in `$XDG_RUNTIME_DIR/ultimate-compute.json` (it rewrites the file every 5 s; another process takes over after 30 s of silence). The others, and every page, only read that file.

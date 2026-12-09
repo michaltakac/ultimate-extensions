@@ -120,7 +120,7 @@ export function config(userHome: string): Config {
       [each.ssh, each.jobs, each.jobPrefix, each.lock, ...(each.disks ?? [])].every(
         (value) => value === undefined || SAFE.test(value),
       ) &&
-      (each.command === undefined || /^[\w ./-]+$/.test(each.command)),
+      (each.command === undefined || /^[\w./][\w ./-]*$/.test(each.command)),
   )
   return {
     hosts,
@@ -489,6 +489,7 @@ class Collector {
   }
 
   async tick() {
+    runtimeDir()
     const now = Date.now()
     const state = await readState()
     const free = !state || state.collector === this.host.home || now - state.at > LEASE

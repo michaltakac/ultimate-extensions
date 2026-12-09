@@ -154,7 +154,9 @@ export class Ring {
   private bucket: Point[] = []
 
   constructor(minutes: Point[] = []) {
-    this.minutes = minutes.slice(-MINUTES)
+    // Sorted and one per minute: history written before 2026-12-09 had duplicated, out-of-order minutes.
+    const byMinute = new Map(minutes.map((each) => [each[0], each]))
+    this.minutes = [...byMinute.values()].toSorted((a, b) => a[0] - b[0]).slice(-MINUTES)
   }
 
   /** A ring as it was saved: its minutes and its hour, neither averaged again. */

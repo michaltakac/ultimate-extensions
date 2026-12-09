@@ -104,6 +104,30 @@ test('units become jobs: running, failed in the last day, the GPU lock holder ma
   )
 })
 
+test('shared GPU jobs: each holder line marks its job with its mode (mike-pc-gpu-share)', () => {
+  const shared = BLOCK.map((line) =>
+    line.replace('dim1090-w0-ryuchi', 'tier3-a').replace('ActiveState=failed', 'ActiveState=active'),
+  )
+  const jobs = parseJobs(
+    shared,
+    {
+      host: 'mike-pc',
+      prefix: 'pc-job-',
+      transientOnly: true,
+      holder:
+        'job_tier3-a_since_2026-12-09T18:00:00Z_(shared_6.0G);job_ryuchi-speed-guard-baseline_since_2026-12-09T18:01:00Z_(shared_1.5G)',
+    },
+    1796773000_000,
+  )
+  assert.deepEqual(
+    jobs.map((job) => [job.name, job.gpu]),
+    [
+      ['tier3-a', 'GPU shared 6.0G'],
+      ['ryuchi-speed-guard-baseline', 'GPU shared 1.5G'],
+    ],
+  )
+})
+
 test('scrub hides values after key, token, secret and password words', () => {
   assert.equal(
     scrub('x --token abc RUNPOD_API_KEY=rp_1 password: hunter2 ok'),

@@ -79,6 +79,17 @@ export const scrub = (text: string) =>
 const DAY = 86_400_000
 
 /**
+ * Whether a job holds the GPU lock, from mike-pc's holder line (`job_NAME_since_TIME_(shared_6.0G)`, one per `;`):
+ * the mode when the holder names it ("GPU shared 6.0G", "GPU exclusive"), else just that it holds it.
+ */
+function gpuMode(holder: string | undefined, name: string): { gpu?: true | string } {
+  const line = holder?.split(';').find((each) => each.startsWith(`job_${name}_since_`))
+  if (!line) return {}
+  const mode = /_\((shared_[\d.]+G|exclusive)\)$/.exec(line)?.[1]
+  return { gpu: mode ? `GPU ${mode.replace('_', ' ')}` : true }
+}
+
+/**
  * The `systemctl --user show` blocks between `JB` and `JE` as jobs: units that run now, or ended in the last day.
  * `transientOnly` keeps units made by `systemd-run` (the dev server's long jobs), not installed services and timers.
  */
@@ -114,7 +125,7 @@ export function parseJobs(
           ...(running || !ended ? {} : { endedAt: ended * 1000 }),
           usdPerHour: 0,
           detail: scrub((unit.Description ?? '').replace(/^\[systemd-run\] /, '')).slice(0, 300),
-          ...(where.holder?.includes(`job_${name}_`) ? { gpu: true } : {}),
+          ...gpuMode(where.holder, name),
         })
       }
     }

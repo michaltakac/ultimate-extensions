@@ -1,7 +1,7 @@
 # One machine's sampler (compute extension). The server prepends IV, ONCE, JOBS, LOCK and DISKS and pipes this to
 # `bash -s`, locally or over ssh. Output lines:
 #   S <epoch> <cpu%> <cores> <memTotalKB> <memAvailKB> | <nvidia-smi csv: name,util,memUsed,memTotal,temp,power> | <path size avail>;...
-#   L <gpu lock holder, or ->, then JB / key=value blocks of `systemctl --user show` / JE   (every 6th sample, and ONCE)
+#   L <gpu lock holders, one per `;` (shared GPU jobs share it), spaces as _, or ->, then JB / key=value blocks of `systemctl --user show` / JE   (every 6th sample, and ONCE)
 # While running (ONCE=0) it samples every IV seconds until its stdin ends. Keep `main` the last line: bash reads this
 # script from the same stdin, which then stays open only to say when to stop.
 export PATH=/usr/lib/wsl/lib:$PATH
@@ -20,7 +20,7 @@ jobs() {
   [ -n "$JOBS" ] || return 0
   units=$(systemctl --user list-units "$JOBS" --type=service --all --no-legend --plain 2>/dev/null | awk '{print $1}')
   if [ -n "$LOCK" ]; then
-    if flock -n "$LOCK" true 2>/dev/null; then echo "L -"; else echo "L $(head -c 200 "${LOCK%.lock}.holder" 2>/dev/null | tr -s ' \n' '_')"; fi
+    if flock -n "$LOCK" true 2>/dev/null; then echo "L -"; else echo "L $(head -c 600 "${LOCK%.lock}.holder" 2>/dev/null | tr -s ' ' '_' | paste -sd ';')"; fi
   fi
   echo JB
   [ -n "$units" ] && systemctl --user show --timestamp=unix -p Id,ActiveState,Result,ExecMainStartTimestamp,ExecMainExitTimestamp,FragmentPath,Description $units 2>/dev/null

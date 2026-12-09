@@ -3,7 +3,7 @@ The machines jobs run on (this server, ssh hosts such as a GPU workstation, RunP
 A **Compute** panel (open it from the status-line chip, `2 jobs · $0.34/h`, or ⌘K → "Show compute") shows:
 
 - **Spend:** what runs costs an hour now (RunPod's own figure, which includes network-volume storage, plus Modal sandboxes), today's spend, the RunPod balance, and the RunPod ledger's booked total against the spend guard's lifetime cap.
-- **Machines:** one card each, with sparklines for GPU, VRAM, CPU and RAM over 15 minutes, an hour or a day; GPU name, temperature and power; who holds the GPU lock; free space per disk, amber under 10 % or 50 GiB.
+- **Machines:** one card each, with sparklines for GPU, VRAM, CPU and RAM over 15 minutes, an hour or a day; GPU name, temperature and power; who holds the GPU lock (each shared or exclusive GPU job with its declared VRAM); free space per disk, amber under 10 % or 50 GiB.
 - **Jobs:** running ones first, then those that ended in the last day: systemd user units on each host (`mike-pc job start` units are `pc-job-*`), RunPod pods (named from `scripts/runpod.py`'s ledger when it made them; `frontier-gpu-*` marked protected) and SuperEngineer's Modal sandboxes. Own hardware costs $0.
 
 **Read-only.** Nothing here starts, stops or deletes anything; stopping a pod stays in the `runpod` chip, which asks first.
@@ -54,7 +54,7 @@ Cost, measured on the dev server with two instances: about 50 ms of CPU per 30 s
 }
 ```
 
-- `hosts`: a host without `ssh` is this machine. `ssh` names a `Host` from `~/.ssh/config` (key login, `BatchMode`); `command` is what the remote runs (the default `bash -s`; a Windows host with WSL names its distro). `jobs` is a systemd user-unit glob; `transientOnly` keeps units made by `systemd-run`, not installed services. `lock` is a flock file whose holder is written beside it as `.holder`. Values that reach a command line must be plain paths and names.
+- `hosts`: a host without `ssh` is this machine. `ssh` names a `Host` from `~/.ssh/config` (key login, `BatchMode`); `command` is what the remote runs (the default `bash -s`; a Windows host with WSL names its distro). `jobs` is a systemd user-unit glob; `transientOnly` keeps units made by `systemd-run`, not installed services. `lock` is a flock file whose holders are written beside it as `.holder`, one line each (`job NAME since TIME (shared 6.0G)`), since mike-pc lets shared GPU jobs run together. Values that reach a command line must be plain paths and names.
 - `runpodLedgers`: folders of `ss.runpod-ledger/1` records (`scripts/runpod.py`).
 - `spendGuard`: the owner's floor and cap (`ss.runpod-spend-guard/1`).
 - `sandboxes`: SuperEngineer's sandbox record folders (`state/sandboxes`); each record has its provider, spec and rate.

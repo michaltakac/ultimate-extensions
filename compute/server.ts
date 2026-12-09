@@ -300,7 +300,8 @@ class Sampler {
       } else if (line.startsWith('L ')) {
         const holder = line.slice(2).trim()
         lock = holder
-        this.reading.lock = holder === '-' ? undefined : holder.replaceAll('_', ' ').trim()
+        this.reading.lock =
+          holder === '-' ? undefined : holder.replaceAll('_', ' ').replaceAll(';', ' · ').trim()
       } else if (line === 'JB') block = []
     })
     child.once('close', (code) => {

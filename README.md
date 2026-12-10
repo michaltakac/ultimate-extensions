@@ -6,6 +6,7 @@ changes Ultimate itself.
 
 | Extension                         | What it does                                                                                       |
 | --------------------------------- | -------------------------------------------------------------------------------------------------- |
+| [compute](compute)               | Machines (this server, ssh hosts, RunPod pods) with live load graphs, and the jobs on them with cost. |
 | [docs](docs)                      | Docs app: the repo's Markdown and PDFs and the project's reports; edit, add, delete, comment.  |
 | [ephemeral](ephemeral)            | An `ephemeral` tool: a throwaway agent runs one task in a bwrap sandbox that is deleted afterwards. |
 | [project-rail](project-rail)      | A rail of tiles at the window's left edge, one per running Ultimate project, grouped by machine.   |
